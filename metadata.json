@@ -1,0 +1,6 @@
+{
+  "name": "TinyTap",
+  "description": "Autoclicker y grabador de macros al estilo TinyTask para grabar, editar y reproducir clics y gestos automáticamente.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

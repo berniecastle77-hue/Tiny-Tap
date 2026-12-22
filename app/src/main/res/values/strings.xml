@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">TinyTap</string>
+    <string name="accessibility_service_label">TinyTap — Autoclicker y Macros</string>
+    <string name="accessibility_service_description">Permite grabar tus clics y gestos cuando activas la grabación y reproducirlos automáticamente en cualquier pantalla. TinyTap no lee contraseñas ni envía datos fuera de tu dispositivo.</string>
+</resources>
