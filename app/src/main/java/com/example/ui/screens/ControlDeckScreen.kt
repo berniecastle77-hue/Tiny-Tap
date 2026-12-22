@@ -28,9 +28,12 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FiberManualRecord
+import androidx.compose.material.icons.rounded.GpsFixed
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Stop
@@ -86,6 +89,8 @@ fun ControlDeckScreen(
     onPlayClick: () -> Unit,
     onStopClick: () -> Unit,
     onToggleOverlay: () -> Unit,
+    onScheduleClick: () -> Unit,
+    onAddFloatingTarget: () -> Unit,
     onSpeedSelected: (Float) -> Unit,
     onLoopCountChange: (Int) -> Unit,
     onToggleInfiniteLoop: () -> Unit,
@@ -196,12 +201,20 @@ fun ControlDeckScreen(
                                 testTag = "deck_record_button",
                                 modifier = Modifier.weight(1f),
                             )
+                            val isRunning = engineStatus.mode == EngineMode.PLAYING
+                            val isPaused = engineStatus.mode == EngineMode.PAUSED
+                            val isWaiting = engineStatus.mode == EngineMode.COUNTDOWN || engineStatus.mode == EngineMode.SCHEDULED
                             DeckTransportKey(
-                                label = if (engineStatus.mode == EngineMode.PLAYING || engineStatus.mode == EngineMode.COUNTDOWN) "Pausa" else "Repro",
-                                icon = Icons.Rounded.PlayArrow,
-                                accent = extras.playAccent,
-                                container = extras.playContainer,
-                                isActive = engineStatus.mode == EngineMode.PLAYING || engineStatus.mode == EngineMode.COUNTDOWN,
+                                label = when {
+                                    isRunning -> "Pausa"
+                                    isPaused -> "Seguir"
+                                    isWaiting -> "Espera"
+                                    else -> "Repro"
+                                },
+                                icon = if (isRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                accent = if (isPaused || isWaiting) extras.timingAccent else extras.playAccent,
+                                container = if (isPaused || isWaiting) extras.timingContainer else extras.playContainer,
+                                isActive = isRunning || isPaused || isWaiting,
                                 onClick = onPlayClick,
                                 testTag = "deck_play_button",
                                 modifier = Modifier.weight(1f),
@@ -226,6 +239,40 @@ fun ControlDeckScreen(
                                 testTag = "deck_overlay_button",
                                 modifier = Modifier.weight(1f),
                             )
+                        }
+
+                        // Secondary pro shortcuts: Schedule start & Multi-point floating target
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = onScheduleClick,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("deck_schedule_button"),
+                            ) {
+                                Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Programar")
+                            }
+                            FilledTonalButton(
+                                onClick = onAddFloatingTarget,
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = extras.playContainer,
+                                    contentColor = extras.playAccent,
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("deck_add_target_button"),
+                            ) {
+                                Icon(Icons.Rounded.GpsFixed, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    if (engineStatus.targetPinCount > 0) "+ Punto (${engineStatus.targetPinCount})"
+                                    else "+ Multi-punto",
+                                )
+                            }
                         }
                     }
                 }

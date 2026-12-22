@@ -189,14 +189,21 @@ fun OledReadoutStrip(
 
     val (modeLabel, modeColor) = when (status.mode) {
         EngineMode.IDLE -> "LISTO" to extras.playAccent
+        EngineMode.SCHEDULED -> {
+            val mins = status.countdownRemaining / 60
+            val secs = status.countdownRemaining % 60
+            String.format("PROG %d:%02d", mins, secs) to extras.timingAccent
+        }
         EngineMode.COUNTDOWN -> "ESPERA ${status.countdownRemaining}S" to extras.timingAccent
         EngineMode.RECORDING -> "GRABANDO" to extras.recAccent
         EngineMode.PLAYING -> "REPRODUCIENDO" to extras.playAccent
+        EngineMode.PAUSED -> "PAUSADO" to extras.timingAccent
     }
 
     val isPulsing = status.mode == EngineMode.RECORDING ||
         status.mode == EngineMode.PLAYING ||
-        status.mode == EngineMode.COUNTDOWN
+        status.mode == EngineMode.COUNTDOWN ||
+        status.mode == EngineMode.SCHEDULED
 
     Column(
         modifier = modifier

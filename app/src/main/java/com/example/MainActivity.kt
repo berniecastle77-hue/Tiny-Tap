@@ -69,6 +69,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.service.MacroEngineController
 import com.example.ui.components.AccessibilityDisclosureDialog
+import com.example.ui.components.ScheduleMacroDialog
 import com.example.ui.screens.ControlDeckScreen
 import com.example.ui.screens.MacroEditorScreen
 import com.example.ui.screens.MacrosScreen
@@ -150,11 +151,13 @@ private fun TinyTapApp(
     val macros by viewModel.macros.collectAsStateWithLifecycle()
     val selectedMacro by viewModel.selectedMacro.collectAsStateWithLifecycle()
     val activeSteps by viewModel.activeSteps.collectAsStateWithLifecycle()
+    val recentPackages by viewModel.recentPackages.collectAsStateWithLifecycle()
     val editorMacroId by viewModel.editorMacroId.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(AppTab.CONTROL) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showDisclosureDialog by remember { mutableStateOf(false) }
+    var showScheduleDialog by remember { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -215,6 +218,7 @@ private fun TinyTapApp(
     if (macroBeingEdited != null) {
         MacroEditorScreen(
             macro = macroBeingEdited,
+            recentPackages = recentPackages,
             onSave = { updated -> viewModel.updateMacro(updated) },
             onBack = { viewModel.closeMacroEditor() },
         )
@@ -351,6 +355,8 @@ private fun TinyTapApp(
                             onPlayClick = { viewModel.onDeckPlayClick() },
                             onStopClick = { viewModel.onDeckStopClick() },
                             onToggleOverlay = { viewModel.toggleFloatingOverlay() },
+                            onScheduleClick = { showScheduleDialog = true },
+                            onAddFloatingTarget = { viewModel.onAddFloatingTarget() },
                             onSpeedSelected = { viewModel.setSpeed(it) },
                             onLoopCountChange = { viewModel.setLoopCount(it) },
                             onToggleInfiniteLoop = { viewModel.toggleInfiniteLoop() },
@@ -371,7 +377,7 @@ private fun TinyTapApp(
                             onDuplicateMacro = { viewModel.duplicateMacro(it) },
                             onDeleteMacro = { viewModel.deleteMacro(it) },
                             onExportMacro = { viewModel.exportMacro(it) },
-                            onCreateMacro = { name, desc -> viewModel.createEmptyMacro(name, desc) },
+                            onCreateMacro = { name, desc, cat -> viewModel.createEmptyMacro(name, desc, cat) },
                             onImportJsonClick = {
                                 importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                             },
@@ -407,8 +413,19 @@ private fun TinyTapApp(
             onVolumeStopChange = { viewModel.setVolumeDownStop(it) },
             onCompactOverlayChange = { viewModel.setCompactOverlay(it) },
             onOverlaySizeChange = { viewModel.setOverlaySize(it) },
+            onOverlayScaleChange = { viewModel.setOverlayScale(it) },
             onOpacityChange = { viewModel.setOverlayOpacity(it) },
             onDismiss = { showSettingsSheet = false },
+        )
+    }
+
+    if (showScheduleDialog) {
+        ScheduleMacroDialog(
+            onSchedule = { delaySec, label ->
+                showScheduleDialog = false
+                viewModel.onScheduleMacro(delaySec, label)
+            },
+            onDismiss = { showScheduleDialog = false },
         )
     }
 

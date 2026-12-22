@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -29,6 +31,9 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FormatListBulleted
+import androidx.compose.material.icons.rounded.GridOn
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -60,8 +65,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.GestureActionType
 import com.example.data.Macro
+import com.example.data.MacroCategories
 import com.example.data.MacroStep
 import com.example.ui.components.GestureTypeBadge
+import com.example.ui.components.MacroPathEditorCanvas
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.TinyTapThemeExtras
 import com.example.ui.util.formatDurationMs
@@ -71,6 +78,7 @@ import com.example.ui.util.labelEs
 @Composable
 fun MacroEditorScreen(
     macro: Macro,
+    recentPackages: List<String>,
     onSave: (Macro) -> Unit,
     onBack: () -> Unit,
 ) {
@@ -79,8 +87,11 @@ fun MacroEditorScreen(
     val extras = TinyTapThemeExtras.colors
     var name by remember(macro.id) { mutableStateOf(macro.name) }
     var description by remember(macro.id) { mutableStateOf(macro.description) }
+    var category by remember(macro.id) { mutableStateOf(macro.category.ifBlank { MacroCategories.GENERAL }) }
+    var allowedPackage by remember(macro.id) { mutableStateOf(macro.allowedPackage) }
     var steps by remember(macro.id) { mutableStateOf(macro.steps.sortedBy { it.orderIndex }) }
     var editingStepIndex by remember { mutableStateOf<Int?>(null) }
+    var visualMode by remember { mutableStateOf(false) }
 
     val totalDurationMs = steps.sumOf { (it.delayBeforeMs + it.durationMs).coerceAtLeast(0L) }
 
@@ -100,6 +111,8 @@ fun MacroEditorScreen(
                                 macro.copy(
                                     name = name.trim().ifEmpty { "Macro sin título" },
                                     description = description.trim(),
+                                    category = category,
+                                    allowedPackage = allowedPackage.trim(),
                                     steps = steps.mapIndexed { idx, s -> s.copy(orderIndex = idx) },
                                 ),
                             )
@@ -136,10 +149,10 @@ fun MacroEditorScreen(
                         durationMs = 65L,
                         coordinateSpace = macro.coordinateSpace,
                         normStartX = last?.normStartX ?: 0.5f,
-                        normStartY = ((last?.normStartY ?: 0.5f) + 0.06f).coerceIn(0.05f, 0.95f),
+                        normStartY = ((last?.normStartY ?: 0.5f) + 0.08f).coerceIn(0.06f, 0.94f),
                     )
                     steps = steps + newStep
-                    editingStepIndex = steps.lastIndex
+                    if (!visualMode) editingStepIndex = steps.lastIndex
                 },
                 containerColor = extras.recAccent,
                 contentColor = Color.White,
@@ -155,109 +168,222 @@ fun MacroEditorScreen(
                 .padding(innerPadding),
             contentAlignment = Alignment.TopCenter,
         ) {
-            LazyColumn(
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = 680.dp),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 92.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .widthIn(max = 680.dp)
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                item {
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, extras.hairline),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            OutlinedTextField(
-                                value = name,
-                                onValueChange = { name = it.take(50) },
-                                label = { Text("Nombre del macro") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            OutlinedTextField(
-                                value = description,
-                                onValueChange = { description = it.take(120) },
-                                label = { Text("Descripción") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(
-                                    text = "${steps.size} acciones",
-                                    fontFamily = MonoFontFamily,
-                                    style = MaterialTheme.typography.labelMedium,
-                                )
-                                Text(
-                                    text = "Duración total: ${formatDurationMs(totalDurationMs)}",
-                                    fontFamily = MonoFontFamily,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = extras.playAccent,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                itemsIndexed(steps, key = { index, step -> "${index}_${step.id}_${step.startX}_${step.delayBeforeMs}" }) { index, step ->
-                    EditableStepCard(
-                        index = index,
-                        totalCount = steps.size,
-                        step = step,
-                        onEdit = { editingStepIndex = index },
-                        onMoveUp = {
-                            if (index > 0) {
-                                val mutable = steps.toMutableList()
-                                val tmp = mutable[index - 1]
-                                mutable[index - 1] = mutable[index]
-                                mutable[index] = tmp
-                                steps = mutable
-                            }
-                        },
-                        onMoveDown = {
-                            if (index < steps.lastIndex) {
-                                val mutable = steps.toMutableList()
-                                val tmp = mutable[index + 1]
-                                mutable[index + 1] = mutable[index]
-                                mutable[index] = tmp
-                                steps = mutable
-                            }
-                        },
-                        onDuplicate = {
-                            val mutable = steps.toMutableList()
-                            mutable.add(index + 1, step.copy(id = 0L))
-                            steps = mutable
-                        },
-                        onDelete = {
-                            steps = steps.toMutableList().apply { removeAt(index) }
-                        },
+                // Mode switch: List vs Visual Draggable Node Editor
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(
+                        selected = !visualMode,
+                        onClick = { visualMode = false },
+                        leadingIcon = { Icon(Icons.Rounded.FormatListBulleted, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Lista (${steps.size})") },
+                        modifier = Modifier.weight(1f),
+                    )
+                    FilterChip(
+                        selected = visualMode,
+                        onClick = { visualMode = true },
+                        leadingIcon = { Icon(Icons.Rounded.GridOn, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Editor visual") },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("editor_visual_mode_chip"),
                     )
                 }
 
-                if (steps.isEmpty()) {
-                    item {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(
-                                text = "Sin pasos. Pulsa el botón + para añadir tu primer toque o deslizamiento.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(20.dp),
+                if (visualMode) {
+                    MacroPathEditorCanvas(
+                        steps = steps,
+                        screenWidth = macro.screenWidth.coerceAtLeast(1),
+                        screenHeight = macro.screenHeight.coerceAtLeast(1),
+                        onStepMoved = { idx, updated ->
+                            steps = steps.toMutableList().apply { set(idx, updated) }
+                        },
+                        onEditSelectedStep = { idx -> editingStepIndex = idx },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(bottom = 16.dp),
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentPadding = PaddingValues(top = 4.dp, bottom = 92.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, extras.hairline),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    OutlinedTextField(
+                                        value = name,
+                                        onValueChange = { name = it.take(50) },
+                                        label = { Text("Nombre del macro") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    OutlinedTextField(
+                                        value = description,
+                                        onValueChange = { description = it.take(120) },
+                                        label = { Text("Descripción") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+
+                                    // Category picker
+                                    Text(
+                                        text = "Categoría / carpeta",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Row(
+                                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        MacroCategories.ALL.forEach { cat ->
+                                            FilterChip(
+                                                selected = category == cat,
+                                                onClick = { category = cat },
+                                                label = { Text(cat) },
+                                            )
+                                        }
+                                    }
+
+                                    // Foreground App Safety Guard
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Lock,
+                                            contentDescription = null,
+                                            tint = extras.playAccent,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Text(
+                                            text = "Solo ejecutar en esta app (seguridad)",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    OutlinedTextField(
+                                        value = allowedPackage,
+                                        onValueChange = { allowedPackage = it.trim().take(120) },
+                                        label = { Text("Paquete de app (vacío = cualquiera)") },
+                                        placeholder = { Text("Ej. com.ejemplo.juego") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    if (recentPackages.isNotEmpty() || allowedPackage.isNotEmpty()) {
+                                        Row(
+                                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            FilterChip(
+                                                selected = allowedPackage.isBlank(),
+                                                onClick = { allowedPackage = "" },
+                                                label = { Text("Cualquiera") },
+                                            )
+                                            recentPackages.take(4).forEach { pkg ->
+                                                val shortName = pkg.substringAfterLast('.').ifBlank { pkg }
+                                                FilterChip(
+                                                    selected = allowedPackage == pkg,
+                                                    onClick = { allowedPackage = pkg },
+                                                    label = { Text(shortName) },
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(
+                                            text = "${steps.size} acciones",
+                                            fontFamily = MonoFontFamily,
+                                            style = MaterialTheme.typography.labelMedium,
+                                        )
+                                        Text(
+                                            text = "Duración: ${formatDurationMs(totalDurationMs)}",
+                                            fontFamily = MonoFontFamily,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = extras.playAccent,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        itemsIndexed(steps, key = { index, step -> "${index}_${step.id}_${step.delayBeforeMs}" }) { index, step ->
+                            EditableStepCard(
+                                index = index,
+                                totalCount = steps.size,
+                                step = step,
+                                onEdit = { editingStepIndex = index },
+                                onMoveUp = {
+                                    if (index > 0) {
+                                        val mutable = steps.toMutableList()
+                                        val tmp = mutable[index - 1]
+                                        mutable[index - 1] = mutable[index]
+                                        mutable[index] = tmp
+                                        steps = mutable
+                                    }
+                                },
+                                onMoveDown = {
+                                    if (index < steps.lastIndex) {
+                                        val mutable = steps.toMutableList()
+                                        val tmp = mutable[index + 1]
+                                        mutable[index + 1] = mutable[index]
+                                        mutable[index] = tmp
+                                        steps = mutable
+                                    }
+                                },
+                                onDuplicate = {
+                                    val mutable = steps.toMutableList()
+                                    mutable.add(index + 1, step.copy(id = 0L))
+                                    steps = mutable
+                                },
+                                onDelete = {
+                                    steps = steps.toMutableList().apply { removeAt(index) }
+                                },
                             )
+                        }
+
+                        if (steps.isEmpty()) {
+                            item {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        text = "Sin pasos. Pulsa + para añadir tu primer toque o deslizamiento.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(20.dp),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -355,42 +481,21 @@ private fun EditableStepCard(
             Column(horizontalAlignment = Alignment.End) {
                 Row {
                     IconButton(onClick = onMoveUp, enabled = index > 0) {
-                        Icon(
-                            Icons.Rounded.ArrowUpward,
-                            contentDescription = "Subir paso",
-                            modifier = Modifier.size(18.dp),
-                        )
+                        Icon(Icons.Rounded.ArrowUpward, contentDescription = "Subir paso", modifier = Modifier.size(18.dp))
                     }
                     IconButton(onClick = onMoveDown, enabled = index < totalCount - 1) {
-                        Icon(
-                            Icons.Rounded.ArrowDownward,
-                            contentDescription = "Bajar paso",
-                            modifier = Modifier.size(18.dp),
-                        )
+                        Icon(Icons.Rounded.ArrowDownward, contentDescription = "Bajar paso", modifier = Modifier.size(18.dp))
                     }
                 }
                 Row {
                     IconButton(onClick = onEdit) {
-                        Icon(
-                            Icons.Rounded.Edit,
-                            contentDescription = "Editar paso",
-                            modifier = Modifier.size(18.dp),
-                        )
+                        Icon(Icons.Rounded.Edit, contentDescription = "Editar paso", modifier = Modifier.size(18.dp))
                     }
                     IconButton(onClick = onDuplicate) {
-                        Icon(
-                            Icons.Rounded.ContentCopy,
-                            contentDescription = "Duplicar paso",
-                            modifier = Modifier.size(18.dp),
-                        )
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Duplicar paso", modifier = Modifier.size(18.dp))
                     }
                     IconButton(onClick = onDelete) {
-                        Icon(
-                            Icons.Rounded.Delete,
-                            contentDescription = "Eliminar paso",
-                            tint = extras.recAccent,
-                            modifier = Modifier.size(18.dp),
-                        )
+                        Icon(Icons.Rounded.Delete, contentDescription = "Eliminar paso", tint = extras.recAccent, modifier = Modifier.size(18.dp))
                     }
                 }
             }

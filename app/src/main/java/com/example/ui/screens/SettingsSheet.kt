@@ -52,6 +52,7 @@ fun SettingsSheet(
     onVolumeStopChange: (Boolean) -> Unit,
     onCompactOverlayChange: (Boolean) -> Unit,
     onOverlaySizeChange: (OverlaySize) -> Unit,
+    onOverlayScaleChange: (Float) -> Unit,
     onOpacityChange: (Float) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -195,7 +196,7 @@ fun SettingsSheet(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OverlaySize.entries.forEach { size ->
                         FilterChip(
-                            selected = settings.overlaySize == size,
+                            selected = kotlin.math.abs(settings.overlayScale - size.scale) < 0.04f,
                             onClick = { onOverlaySizeChange(size) },
                             label = { Text(size.labelEs) },
                             colors = FilterChipDefaults.filterChipColors(
@@ -207,6 +208,15 @@ fun SettingsSheet(
                     }
                 }
             }
+
+            SettingSliderRow(
+                title = "Escala exacta del menú",
+                valueLabel = "${(settings.overlayScale * 100).toInt()}%",
+                value = settings.overlayScale,
+                valueRange = 0.70f..1.35f,
+                onValueChange = onOverlayScaleChange,
+                testTag = "overlay_scale_slider",
+            )
 
             SettingSwitchRow(
                 title = "Barra flotante compacta",

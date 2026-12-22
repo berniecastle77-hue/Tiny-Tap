@@ -36,6 +36,7 @@ class PreferencesRepository(context: Context) {
             volumeDownEmergencyStop = prefs.getBoolean(KEY_VOLUME_STOP, true),
             overlayOpacity = prefs.getFloat(KEY_OVERLAY_OPACITY, 0.94f).coerceIn(0.45f, 1.0f),
             overlaySize = overlaySize,
+            overlayScale = prefs.getFloat(KEY_OVERLAY_SCALE, overlaySize.scale).coerceIn(0.70f, 1.35f),
             compactOverlay = prefs.getBoolean(KEY_COMPACT_OVERLAY, false),
             themeMode = theme,
         )
@@ -61,6 +62,7 @@ class PreferencesRepository(context: Context) {
             .putBoolean(KEY_VOLUME_STOP, next.volumeDownEmergencyStop)
             .putFloat(KEY_OVERLAY_OPACITY, next.overlayOpacity)
             .putString(KEY_OVERLAY_SIZE, next.overlaySize.name)
+            .putFloat(KEY_OVERLAY_SCALE, next.overlayScale.coerceIn(0.70f, 1.35f))
             .putBoolean(KEY_COMPACT_OVERLAY, next.compactOverlay)
             .putString(KEY_THEME_MODE, next.themeMode.name)
             .apply()
@@ -89,6 +91,7 @@ class PreferencesRepository(context: Context) {
         private const val KEY_VOLUME_STOP = "volume_down_stop"
         private const val KEY_OVERLAY_OPACITY = "overlay_opacity"
         private const val KEY_OVERLAY_SIZE = "overlay_size"
+        private const val KEY_OVERLAY_SCALE = "overlay_scale"
         private const val KEY_COMPACT_OVERLAY = "compact_overlay"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_LAST_MACRO_ID = "last_active_macro_id"

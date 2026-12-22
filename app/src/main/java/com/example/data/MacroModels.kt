@@ -19,6 +19,16 @@ enum class MacroCoordinateSpace {
     CANVAS,
 }
 
+object MacroCategories {
+    const val GENERAL = "General"
+    const val GAMES = "Juegos"
+    const val WORK = "Trabajo"
+    const val TESTING = "Pruebas"
+    const val SHOPPING = "Compras"
+
+    val ALL = listOf(GENERAL, GAMES, WORK, TESTING, SHOPPING)
+}
+
 @JsonClass(generateAdapter = true)
 data class MacroStep(
     val id: Long = 0L,
@@ -31,7 +41,6 @@ data class MacroStep(
     val delayBeforeMs: Long = 250L,
     val durationMs: Long = 65L,
     val coordinateSpace: MacroCoordinateSpace = MacroCoordinateSpace.SCREEN,
-    // Normalized 0..1 coordinates for canvas preview/replay across aspect ratios
     val normStartX: Float = 0.5f,
     val normStartY: Float = 0.5f,
     val normEndX: Float? = null,
@@ -42,6 +51,8 @@ data class Macro(
     val id: Long = 0L,
     val name: String,
     val description: String = "",
+    val category: String = MacroCategories.GENERAL,
+    val allowedPackage: String = "",
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     val loopCount: Int = 1,
@@ -63,9 +74,9 @@ data class Macro(
 }
 
 enum class OverlaySize(val scale: Float, val labelEs: String) {
-    SMALL(0.85f, "Pequeña"),
+    SMALL(0.80f, "Pequeña"),
     NORMAL(1.0f, "Normal"),
-    LARGE(1.14f, "Grande"),
+    LARGE(1.22f, "Grande"),
 }
 
 data class PlaybackSettings(
@@ -85,15 +96,18 @@ data class PlaybackSettings(
     val volumeDownEmergencyStop: Boolean = true,
     val overlayOpacity: Float = 0.94f,
     val overlaySize: OverlaySize = OverlaySize.NORMAL,
+    val overlayScale: Float = 1.0f,
     val compactOverlay: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.DARK,
 )
 
 enum class EngineMode {
     IDLE,
+    SCHEDULED,
     COUNTDOWN,
     RECORDING,
     PLAYING,
+    PAUSED,
 }
 
 data class EngineStatus(
@@ -101,7 +115,10 @@ data class EngineStatus(
     val isOverlayVisible: Boolean = false,
     val mode: EngineMode = EngineMode.IDLE,
     val activeMacroName: String = "",
+    val allowedPackage: String = "",
+    val currentForegroundPackage: String = "",
     val recordedStepCount: Int = 0,
+    val targetPinCount: Int = 0,
     val currentStepIndex: Int = -1,
     val totalSteps: Int = 0,
     val currentLoop: Int = 0,

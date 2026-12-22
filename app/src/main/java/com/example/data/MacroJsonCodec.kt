@@ -6,10 +6,12 @@ import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 
 @JsonClass(generateAdapter = true)
 data class ExportedMacroPayload(
-    val formatVersion: Int = 1,
+    val formatVersion: Int = 2,
     val app: String = "TinyTap",
     val name: String,
     val description: String = "",
+    val category: String = MacroCategories.GENERAL,
+    val allowedPackage: String = "",
     val loopCount: Int = 1,
     val infiniteLoop: Boolean = false,
     val speedMultiplier: Float = 1.0f,
@@ -46,6 +48,8 @@ object MacroJsonCodec {
         val payload = ExportedMacroPayload(
             name = macro.name,
             description = macro.description,
+            category = macro.category.ifBlank { MacroCategories.GENERAL },
+            allowedPackage = macro.allowedPackage.trim(),
             loopCount = macro.loopCount.coerceIn(1, 9999),
             infiniteLoop = macro.infiniteLoop,
             speedMultiplier = macro.speedMultiplier.coerceIn(0.25f, 20f),
@@ -76,6 +80,7 @@ object MacroJsonCodec {
         val payload = adapter.fromJson(json)
             ?: throw IllegalArgumentException("El archivo JSON no tiene un formato válido.")
         val safeName = payload.name.trim().ifEmpty { "Macro importado" }.take(60)
+        val safeCategory = payload.category.trim().ifEmpty { MacroCategories.GENERAL }.take(24)
         val space = runCatching { MacroCoordinateSpace.valueOf(payload.coordinateSpace) }
             .getOrDefault(MacroCoordinateSpace.SCREEN)
         val steps = payload.steps.take(500).mapIndexed { index, raw ->
@@ -102,6 +107,8 @@ object MacroJsonCodec {
         Macro(
             name = safeName,
             description = payload.description.trim().take(200),
+            category = safeCategory,
+            allowedPackage = payload.allowedPackage.trim().take(120),
             loopCount = payload.loopCount.coerceIn(1, 9999),
             infiniteLoop = payload.infiniteLoop,
             speedMultiplier = payload.speedMultiplier.coerceIn(0.25f, 20f),

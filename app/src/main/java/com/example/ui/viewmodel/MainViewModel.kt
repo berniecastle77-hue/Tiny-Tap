@@ -9,6 +9,7 @@ import com.example.data.EngineMode
 import com.example.data.EngineStatus
 import com.example.data.GestureActionType
 import com.example.data.Macro
+import com.example.data.MacroCategories
 import com.example.data.MacroCoordinateSpace
 import com.example.data.MacroRepository
 import com.example.data.MacroStep
@@ -55,6 +56,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val settings: StateFlow<PlaybackSettings> = prefsRepository.settings
     val engineStatus: StateFlow<EngineStatus> = MacroEngineController.status
     val activeSteps: StateFlow<List<MacroStep>> = MacroEngineController.activeSteps
+    val recentPackages: StateFlow<List<String>> = MacroEngineController.recentPackages
 
     val macros: StateFlow<List<Macro>> = macroRepository.allMacros
         .stateIn(
@@ -160,11 +162,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _editorMacroId.value = null
     }
 
-    fun createEmptyMacro(name: String, description: String = "", openEditor: Boolean = true) {
+    fun createEmptyMacro(
+        name: String,
+        description: String = "",
+        category: String = MacroCategories.GENERAL,
+        openEditor: Boolean = true,
+    ) {
         viewModelScope.launch {
             val macro = Macro(
                 name = name.trim().ifEmpty { "Nuevo macro" },
                 description = description.trim(),
+                category = category.ifBlank { MacroCategories.GENERAL },
                 loopCount = settings.value.loopCount,
                 infiniteLoop = settings.value.infiniteLoop,
                 speedMultiplier = settings.value.speedMultiplier,
@@ -320,24 +328,62 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onDeckPlayClick() {
-        if (engineStatus.value.mode == EngineMode.PLAYING || engineStatus.value.mode == EngineMode.COUNTDOWN) {
-            MacroEngineController.stopAll()
-            return
+        when (engineStatus.value.mode) {
+            EngineMode.PLAYING, EngineMode.PAUSED -> {
+                MacroEngineController.pauseOrResumePlayback()
+                return
+            }
+
+            EngineMode.COUNTDOWN, EngineMode.SCHEDULED -> {
+                MacroEngineController.stopAll()
+                return
+            }
+
+            else -> Unit
         }
         if (!MacroEngineController.isServiceReady()) {
             _events.tryEmit(UiEvent.RequestAccessibilityDisclosure)
             return
         }
-        if (activeSteps.value.isEmpty()) {
+        if (activeSteps.value.isEmpty() && engineStatus.value.targetPinCount == 0) {
             val loaded = selectedMacro.value
             if (loaded != null && loaded.steps.isNotEmpty()) {
                 MacroEngineController.loadMacro(loaded)
             } else {
-                _events.tryEmit(UiEvent.Snackbar("Graba o selecciona un macro primero"))
+                _events.tryEmit(UiEvent.Snackbar("Graba un macro o añade puntos primero"))
                 return
             }
         }
         MacroEngineController.startSystemPlayback()
+    }
+
+    fun onScheduleMacro(delaySeconds: Long, label: String) {
+        if (!MacroEngineController.isServiceReady()) {
+            _events.tryEmit(UiEvent.RequestAccessibilityDisclosure)
+            return
+        }
+        if (activeSteps.value.isEmpty() && engineStatus.value.targetPinCount == 0) {
+            val loaded = selectedMacro.value
+            if (loaded != null && loaded.steps.isNotEmpty()) {
+                MacroEngineController.loadMacro(loaded)
+            } else {
+                _events.tryEmit(UiEvent.Snackbar("Graba o carga un macro primero"))
+                return
+            }
+        }
+        val started = MacroEngineController.startScheduledPlayback(delaySeconds, label)
+        if (started) {
+            _events.tryEmit(UiEvent.Snackbar("Inicio programado $label"))
+        }
+    }
+
+    fun onAddFloatingTarget() {
+        if (!MacroEngineController.isServiceReady()) {
+            _events.tryEmit(UiEvent.RequestAccessibilityDisclosure)
+            return
+        }
+        MacroEngineController.addFloatingTarget()
+        _events.tryEmit(UiEvent.Snackbar("Objetivo añadido: arrástralo al botón deseado"))
     }
 
     fun onDeckStopClick() {
@@ -425,7 +471,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setOverlaySize(size: OverlaySize) {
-        prefsRepository.updateSettings { it.copy(overlaySize = size) }
+        prefsRepository.updateSettings { it.copy(overlaySize = size, overlayScale = size.scale) }
+    }
+
+    fun setOverlayScale(scale: Float) {
+        prefsRepository.updateSettings { it.copy(overlayScale = scale.coerceIn(0.70f, 1.35f)) }
     }
 
     fun setShowTouchMarkers(enabled: Boolean) {

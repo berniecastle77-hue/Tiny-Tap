@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,15 +20,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material3.AlertDialog
@@ -36,6 +41,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -61,11 +68,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.Macro
+import com.example.data.MacroCategories
 import com.example.data.MacroCoordinateSpace
+import com.example.ui.components.MacroMiniTrajectory
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.TinyTapThemeExtras
 import com.example.ui.util.formatDurationMs
 import com.example.ui.util.formatSpeed
+
+private const val FILTER_ALL = "Todos"
 
 @Composable
 fun MacrosScreen(
@@ -76,7 +87,7 @@ fun MacrosScreen(
     onDuplicateMacro: (Macro) -> Unit,
     onDeleteMacro: (Macro) -> Unit,
     onExportMacro: (Macro) -> Unit,
-    onCreateMacro: (String, String) -> Unit,
+    onCreateMacro: (name: String, description: String, category: String) -> Unit,
     onImportJsonClick: () -> Unit,
     onOpenCanvas: () -> Unit,
     modifier: Modifier = Modifier,
@@ -84,6 +95,20 @@ fun MacrosScreen(
     val extras = TinyTapThemeExtras.colors
     var showCreateDialog by remember { mutableStateOf(false) }
     var macroPendingDelete by remember { mutableStateOf<Macro?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf(FILTER_ALL) }
+
+    val filteredMacros = remember(macros, searchQuery, selectedCategory) {
+        macros.filter { macro ->
+            val matchesCat = selectedCategory == FILTER_ALL || macro.category.equals(selectedCategory, ignoreCase = true)
+            val q = searchQuery.trim()
+            val matchesQuery = q.isEmpty() ||
+                macro.name.contains(q, ignoreCase = true) ||
+                macro.description.contains(q, ignoreCase = true) ||
+                macro.category.contains(q, ignoreCase = true)
+            matchesCat && matchesQuery
+        }
+    }
 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
@@ -125,6 +150,51 @@ fun MacrosScreen(
                 }
             }
 
+            if (macros.isNotEmpty()) {
+                item {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("Buscar por nombre o nota…") },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Limpiar búsqueda")
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("macros_search_input"),
+                    )
+                }
+
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        (listOf(FILTER_ALL) + MacroCategories.ALL).forEach { cat ->
+                            FilterChip(
+                                selected = selectedCategory == cat,
+                                onClick = { selectedCategory = cat },
+                                label = { Text(cat) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = extras.playContainer,
+                                    selectedLabelColor = extras.playAccent,
+                                ),
+                                modifier = Modifier.testTag("category_filter_${cat.lowercase()}"),
+                            )
+                        }
+                    }
+                }
+            }
+
             if (macros.isEmpty()) {
                 item {
                     EmptyMacrosCard(
@@ -132,8 +202,24 @@ fun MacrosScreen(
                         onOpenCanvas = onOpenCanvas,
                     )
                 }
+            } else if (filteredMacros.isEmpty()) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, extras.hairline),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "No hay macros que coincidan con ese filtro.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(20.dp),
+                        )
+                    }
+                }
             } else {
-                items(macros, key = { it.id }) { macro ->
+                items(filteredMacros, key = { it.id }) { macro ->
                     MacroLibraryCard(
                         macro = macro,
                         isSelected = macro.id == selectedMacroId,
@@ -152,9 +238,9 @@ fun MacrosScreen(
 
     if (showCreateDialog) {
         CreateMacroDialog(
-            onCreate = { name, desc ->
+            onCreate = { name, desc, cat ->
                 showCreateDialog = false
-                onCreateMacro(name, desc)
+                onCreateMacro(name, desc, cat)
             },
             onDismiss = { showCreateDialog = false },
         )
@@ -283,11 +369,18 @@ private fun MacroLibraryCard(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                // Visual trajectory thumbnail
+                MacroMiniTrajectory(steps = macro.steps)
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(
                             text = macro.name,
@@ -312,6 +405,22 @@ private fun MacroLibraryCard(
                             }
                         }
                     }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        MetricTag(macro.category.uppercase(), extras.timingAccent)
+                        if (macro.allowedPackage.isNotBlank()) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = "Bloqueado a app",
+                                tint = extras.playAccent,
+                                modifier = Modifier.size(13.dp),
+                            )
+                        }
+                    }
+
                     if (macro.description.isNotBlank()) {
                         Text(
                             text = macro.description,
@@ -321,7 +430,17 @@ private fun MacroLibraryCard(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        MetricTag("${macro.steps.size} pts", MaterialTheme.colorScheme.onSurface)
+                        MetricTag(formatDurationMs(macro.scaledDurationMs), extras.playAccent)
+                        MetricTag(formatSpeed(macro.speedMultiplier), MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
+
                 Box {
                     IconButton(onClick = { menuExpanded = true }) {
                         Icon(Icons.Rounded.MoreVert, contentDescription = "Más opciones")
@@ -372,20 +491,6 @@ private fun MacroLibraryCard(
                 }
             }
 
-            // Metadata chips row
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                MetricTag("${macro.steps.size} pasos", MaterialTheme.colorScheme.onSurface)
-                MetricTag(formatDurationMs(macro.scaledDurationMs), extras.playAccent)
-                MetricTag(formatSpeed(macro.speedMultiplier), extras.timingAccent)
-                MetricTag(
-                    if (macro.coordinateSpace == MacroCoordinateSpace.CANVAS) "LIENZO" else "PANTALLA",
-                    MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -421,7 +526,7 @@ private fun MetricTag(text: String, tint: Color) {
         modifier = Modifier
             .clip(RoundedCornerShape(6.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .padding(horizontal = 7.dp, vertical = 3.dp),
+            .padding(horizontal = 6.dp, vertical = 2.dp),
     ) {
         Text(
             text = text,
@@ -434,11 +539,12 @@ private fun MetricTag(text: String, tint: Color) {
 
 @Composable
 private fun CreateMacroDialog(
-    onCreate: (String, String) -> Unit,
+    onCreate: (String, String, String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var name by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf(MacroCategories.GENERAL) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -462,11 +568,24 @@ private fun CreateMacroDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                Text("Categoría", style = MaterialTheme.typography.labelMedium)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    MacroCategories.ALL.forEach { cat ->
+                        FilterChip(
+                            selected = category == cat,
+                            onClick = { category = cat },
+                            label = { Text(cat) },
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
             Button(
-                onClick = { onCreate(name.ifBlank { "Nuevo macro" }, description) },
+                onClick = { onCreate(name.ifBlank { "Nuevo macro" }, description, category) },
                 modifier = Modifier.testTag("confirm_create_macro_button"),
             ) {
                 Text("Crear")

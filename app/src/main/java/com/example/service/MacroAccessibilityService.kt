@@ -21,6 +21,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import android.widget.TextView
 import com.example.data.EngineMode
 import com.example.data.GestureActionType
 import com.example.data.MacroCoordinateSpace
@@ -39,6 +40,12 @@ import kotlin.coroutines.resume
 import kotlin.math.hypot
 import kotlin.random.Random
 
+private data class FloatingTargetPin(
+    val view: TextView,
+    val params: WindowManager.LayoutParams,
+    val sizePx: Int,
+)
+
 class MacroAccessibilityService : AccessibilityService() {
 
     private lateinit var windowManager: WindowManager
@@ -51,12 +58,21 @@ class MacroAccessibilityService : AccessibilityService() {
     private var touchMarkerView: View? = null
     private var touchMarkerParams: WindowManager.LayoutParams? = null
 
+    private val targetPins = mutableListOf<FloatingTargetPin>()
+
     private var isConfigExpanded: Boolean = false
+    private var isCollapsed: Boolean = false
     private var playbackJob: Job? = null
     private var timerJob: Job? = null
     private var recordingStartTimeMs: Long = 0L
     private var lastEventEndTimeMs: Long = 0L
     private val recordedSteps = mutableListOf<MacroStep>()
+
+    // Pause/resume snapshot
+    private var isPaused: Boolean = false
+    private var pausedLoop: Int = 1
+    private var pausedStepIndex: Int = 0
+    private var pausedSteps: List<MacroStep> = emptyList()
 
     private var touchDownX = 0f
     private var touchDownY = 0f
@@ -71,7 +87,30 @@ class MacroAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Not reading window content or user text; service is solely for gesture recording/playback.
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val pkg = event.packageName?.toString()?.trim().orEmpty()
+            if (pkg.isNotEmpty() && pkg != "com.android.systemui") {
+                MacroEngineController.recordObservedPackage(pkg)
+
+                // Safety app guard: auto-pause if the active macro is locked to a different app
+                val requiredPkg = MacroEngineController.activeAllowedPackage
+                if (
+                    requiredPkg.isNotEmpty() &&
+                    MacroEngineController.status.value.mode == EngineMode.PLAYING &&
+                    pkg != requiredPkg &&
+                    pkg != packageName
+                ) {
+                    isPaused = true
+                    MacroEngineController.updateStatus {
+                        it.copy(
+                            mode = EngineMode.PAUSED,
+                            statusMessage = "Pausado: fuera de $requiredPkg",
+                        )
+                    }
+                    refreshOverlayUi()
+                }
+            }
+        }
     }
 
     override fun onInterrupt() {
@@ -129,29 +168,32 @@ class MacroAccessibilityService : AccessibilityService() {
                     startRecording()
                 }
             },
-            onPlayStopClick = {
-                val mode = MacroEngineController.status.value.mode
-                when (mode) {
+            onPlayPauseClick = {
+                when (MacroEngineController.status.value.mode) {
                     EngineMode.IDLE -> {
-                        val steps = MacroEngineController.activeSteps.value
-                        if (steps.isNotEmpty()) {
-                            isConfigExpanded = false
-                            startPlayback(steps, MacroEngineController.currentSettings)
-                        } else {
-                            MacroEngineController.updateStatus {
-                                it.copy(statusMessage = "Graba o carga un macro primero")
-                            }
-                            refreshOverlayUi()
-                        }
+                        isConfigExpanded = false
+                        playOrResume()
                     }
-
-                    EngineMode.PLAYING, EngineMode.COUNTDOWN, EngineMode.RECORDING -> {
-                        stopAllActions()
-                    }
+                    EngineMode.PLAYING, EngineMode.PAUSED -> togglePauseResume()
+                    EngineMode.COUNTDOWN, EngineMode.SCHEDULED -> stopAllActions()
+                    EngineMode.RECORDING -> stopRecording()
                 }
             },
+            onStopClick = { stopAllActions() },
             onToggleConfigClick = {
+                isCollapsed = false
                 isConfigExpanded = !isConfigExpanded
+                refreshOverlayUi()
+                clampOverlayIntoBounds()
+            },
+            onCollapseClick = {
+                isConfigExpanded = false
+                isCollapsed = true
+                refreshOverlayUi()
+                clampOverlayIntoBounds()
+            },
+            onExpandClick = {
+                isCollapsed = false
                 refreshOverlayUi()
                 clampOverlayIntoBounds()
             },
@@ -196,13 +238,31 @@ class MacroAccessibilityService : AccessibilityService() {
             onHumanizeToggle = {
                 MacroEngineController.mutateSettingsFromOverlay { current ->
                     val currentlyOn = current.randomOffsetPx > 0 || current.randomDelayPercent > 0
-                    if (currentlyOn) {
-                        current.copy(randomOffsetPx = 0, randomDelayPercent = 0)
-                    } else {
-                        current.copy(randomOffsetPx = 8, randomDelayPercent = 12)
-                    }
+                    if (currentlyOn) current.copy(randomOffsetPx = 0, randomDelayPercent = 0)
+                    else current.copy(randomOffsetPx = 8, randomDelayPercent = 12)
                 }
             },
+            onScaleMinus = {
+                MacroEngineController.mutateSettingsFromOverlay { current ->
+                    current.copy(overlayScale = (current.overlayScale - 0.10f).coerceIn(0.70f, 1.35f))
+                }
+                clampOverlayIntoBounds()
+            },
+            onScalePlus = {
+                MacroEngineController.mutateSettingsFromOverlay { current ->
+                    current.copy(overlayScale = (current.overlayScale + 0.10f).coerceIn(0.70f, 1.35f))
+                }
+                clampOverlayIntoBounds()
+            },
+            onOverlaySizePreset = { preset ->
+                MacroEngineController.mutateSettingsFromOverlay { current ->
+                    current.copy(overlaySize = preset, overlayScale = preset.scale)
+                }
+                clampOverlayIntoBounds()
+            },
+            onAddTargetClick = { addTargetPin() },
+            onRemoveTargetClick = { removeLastTargetPin() },
+            onSaveTargetsClick = { saveTargetPinsAsMacro() },
             onOpenEditorClick = {
                 isConfigExpanded = false
                 refreshOverlayUi()
@@ -256,6 +316,50 @@ class MacroAccessibilityService : AccessibilityService() {
             }
         }
 
+        // Tap-to-expand or drag-to-move on the collapsed floating bubble
+        var bubbleInitX = 0
+        var bubbleInitY = 0
+        var bubbleDownX = 0f
+        var bubbleDownY = 0f
+        var bubbleMoved = false
+        handles.collapsedBubble.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    bubbleInitX = params.x
+                    bubbleInitY = params.y
+                    bubbleDownX = event.rawX
+                    bubbleDownY = event.rawY
+                    bubbleMoved = false
+                    true
+                }
+
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - bubbleDownX
+                    val dy = event.rawY - bubbleDownY
+                    if (!bubbleMoved && hypot(dx.toDouble(), dy.toDouble()) > touchSlopPx * 0.6) {
+                        bubbleMoved = true
+                    }
+                    if (bubbleMoved) {
+                        params.x = (bubbleInitX + dx).toInt()
+                        params.y = (bubbleInitY + dy).toInt()
+                        runCatching { windowManager.updateViewLayout(handles.root, params) }
+                    }
+                    true
+                }
+
+                MotionEvent.ACTION_UP -> {
+                    if (!bubbleMoved) {
+                        isCollapsed = false
+                        refreshOverlayUi()
+                        clampOverlayIntoBounds()
+                    }
+                    true
+                }
+
+                else -> false
+            }
+        }
+
         runCatching {
             windowManager.addView(handles.root, params)
             overlayHandles = handles
@@ -271,6 +375,8 @@ class MacroAccessibilityService : AccessibilityService() {
 
     fun hideOverlayBar() {
         isConfigExpanded = false
+        isCollapsed = false
+        clearTargetPins()
         removeCaptureLayer()
         removeTouchMarker()
         overlayHandles?.let { handles ->
@@ -288,6 +394,7 @@ class MacroAccessibilityService : AccessibilityService() {
             status = MacroEngineController.status.value,
             settings = settings,
             isConfigExpanded = isConfigExpanded,
+            isCollapsed = isCollapsed,
         )
         runCatching {
             overlayParams?.let { windowManager.updateViewLayout(handles.root, it) }
@@ -296,6 +403,128 @@ class MacroAccessibilityService : AccessibilityService() {
 
     fun refreshOverlayUi() {
         applyOverlaySettings(MacroEngineController.currentSettings)
+    }
+
+    // --- Multi-point floating target pins ---
+
+    @SuppressLint("ClickableViewAccessibility")
+    fun addTargetPin() {
+        showOverlayBar()
+        val (screenW, screenH) = getScreenDimensions()
+        val number = targetPins.size + 1
+        val view = OverlayBarViewFactory.createTargetPinView(this, number)
+        val sizePx = (46f * resources.displayMetrics.density).toInt()
+        val offsetStep = ((number - 1) % 6) * 56
+
+        val params = WindowManager.LayoutParams(
+            sizePx,
+            sizePx,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = (screenW / 2 - sizePx / 2 + (offsetStep - 120)).coerceIn(20, screenW - sizePx - 20)
+            y = (screenH / 2 - sizePx / 2 + ((number - 1) / 3) * 110).coerceIn(120, screenH - sizePx - 120)
+        }
+
+        var initialX = 0
+        var initialY = 0
+        var touchX = 0f
+        var touchY = 0f
+        view.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    initialX = params.x
+                    initialY = params.y
+                    touchX = event.rawX
+                    touchY = event.rawY
+                    true
+                }
+
+                MotionEvent.ACTION_MOVE -> {
+                    params.x = (initialX + (event.rawX - touchX)).toInt().coerceIn(0, screenW - sizePx)
+                    params.y = (initialY + (event.rawY - touchY)).toInt().coerceIn(0, screenH - sizePx)
+                    runCatching { windowManager.updateViewLayout(view, params) }
+                    true
+                }
+
+                else -> false
+            }
+        }
+
+        runCatching {
+            windowManager.addView(view, params)
+            targetPins.add(FloatingTargetPin(view, params, sizePx))
+            MacroEngineController.updateStatus {
+                it.copy(
+                    targetPinCount = targetPins.size,
+                    statusMessage = "Objetivo #$number añadido (arrástralo)",
+                )
+            }
+            bringOverlayBarToFront()
+            refreshOverlayUi()
+        }
+    }
+
+    fun removeLastTargetPin() {
+        val last = targetPins.removeLastOrNull() ?: return
+        runCatching { windowManager.removeView(last.view) }
+        MacroEngineController.updateStatus {
+            it.copy(
+                targetPinCount = targetPins.size,
+                statusMessage = "Objetivos: ${targetPins.size}",
+            )
+        }
+        refreshOverlayUi()
+    }
+
+    fun clearTargetPins() {
+        targetPins.forEach { pin -> runCatching { windowManager.removeView(pin.view) } }
+        targetPins.clear()
+        MacroEngineController.updateStatus { it.copy(targetPinCount = 0) }
+        refreshOverlayUi()
+    }
+
+    private fun buildStepsFromTargetPins(): List<MacroStep> {
+        val (screenW, screenH) = getScreenDimensions()
+        val settings = MacroEngineController.currentSettings
+        val delayMs = if (settings.useFixedDelay) settings.fixedDelayMs else 350L
+        return targetPins.mapIndexed { idx, pin ->
+            val cx = (pin.params.x + pin.sizePx / 2f).coerceIn(1f, screenW.toFloat() - 1f)
+            val cy = (pin.params.y + pin.sizePx / 2f).coerceIn(1f, screenH.toFloat() - 1f)
+            MacroStep(
+                orderIndex = idx,
+                type = GestureActionType.TAP,
+                startX = cx,
+                startY = cy,
+                delayBeforeMs = delayMs,
+                durationMs = settings.tapDurationMs,
+                coordinateSpace = MacroCoordinateSpace.SCREEN,
+                normStartX = (cx / screenW).coerceIn(0f, 1f),
+                normStartY = (cy / screenH).coerceIn(0f, 1f),
+            )
+        }
+    }
+
+    private fun saveTargetPinsAsMacro() {
+        if (targetPins.isEmpty()) return
+        val steps = buildStepsFromTargetPins()
+        MacroEngineController.emitRecordedMacro(steps)
+        MacroEngineController.updateStatus {
+            it.copy(
+                totalSteps = steps.size,
+                statusMessage = "Multi-punto guardado (${steps.size} clics)",
+            )
+        }
+        vibratePulse(35L)
+        refreshOverlayUi()
+    }
+
+    private fun setTargetPinsVisible(visible: Boolean) {
+        val visibility = if (visible) View.VISIBLE else View.GONE
+        targetPins.forEach { it.view.visibility = visibility }
     }
 
     private fun clampOverlayIntoBounds() {
@@ -362,17 +591,113 @@ class MacroAccessibilityService : AccessibilityService() {
         refreshOverlayUi()
     }
 
-    fun startPlayback(steps: List<MacroStep>, initialSettings: PlaybackSettings) {
+    fun playOrResume() {
+        if (isPaused && pausedSteps.isNotEmpty()) {
+            isPaused = false
+            MacroEngineController.updateStatus {
+                it.copy(
+                    mode = EngineMode.PLAYING,
+                    statusMessage = "Reanudado en paso ${pausedStepIndex + 1}",
+                )
+            }
+            refreshOverlayUi()
+            return
+        }
+
+        val steps = if (targetPins.isNotEmpty()) {
+            buildStepsFromTargetPins()
+        } else {
+            MacroEngineController.activeSteps.value
+        }
+
+        if (steps.isEmpty()) {
+            MacroEngineController.updateStatus {
+                it.copy(statusMessage = "Graba un macro o añade puntos")
+            }
+            refreshOverlayUi()
+            return
+        }
+
+        startPlayback(steps, skipCountdown = false)
+    }
+
+    fun togglePauseResume() {
+        when (MacroEngineController.status.value.mode) {
+            EngineMode.PLAYING -> {
+                isPaused = true
+                MacroEngineController.updateStatus {
+                    it.copy(
+                        mode = EngineMode.PAUSED,
+                        statusMessage = "En pausa (paso ${pausedStepIndex + 1})",
+                    )
+                }
+                vibratePulse(20L)
+                refreshOverlayUi()
+            }
+
+            EngineMode.PAUSED -> {
+                isPaused = false
+                MacroEngineController.updateStatus {
+                    it.copy(
+                        mode = EngineMode.PLAYING,
+                        statusMessage = "Reanudando…",
+                    )
+                }
+                vibratePulse(20L)
+                refreshOverlayUi()
+            }
+
+            EngineMode.IDLE -> playOrResume()
+            else -> Unit
+        }
+    }
+
+    fun startScheduledPlayback(delaySeconds: Long, label: String): Boolean {
+        val steps = if (targetPins.isNotEmpty()) buildStepsFromTargetPins()
+        else MacroEngineController.activeSteps.value
+        if (steps.isEmpty()) return false
+
+        stopPlaybackOnly()
+        showOverlayBar()
+        val totalWait = delaySeconds.coerceIn(1L, 86_400L)
+
+        playbackJob = serviceScope.launch {
+            for (remaining in totalWait downTo 1L) {
+                MacroEngineController.updateStatus {
+                    it.copy(
+                        mode = EngineMode.SCHEDULED,
+                        countdownRemaining = remaining.toInt(),
+                        totalSteps = steps.size,
+                        statusMessage = "Programado: $label",
+                    )
+                }
+                refreshOverlayUi()
+                delay(1000L)
+            }
+            startPlayback(steps, skipCountdown = true)
+        }
+        return true
+    }
+
+    private fun startPlayback(steps: List<MacroStep>, skipCountdown: Boolean) {
         if (steps.isEmpty()) return
         removeCaptureLayer()
         playbackJob?.cancel()
         timerJob?.cancel()
+        isPaused = false
+        pausedSteps = steps
+        pausedLoop = 1
+        pausedStepIndex = 0
 
         val (screenW, screenH) = getScreenDimensions()
 
+        // Hide draggable target pins during clicks so gestures hit the underlying app cleanly
+        val hadPins = targetPins.isNotEmpty()
+        if (hadPins) setTargetPinsVisible(false)
+
         playbackJob = serviceScope.launch {
             val startSettings = MacroEngineController.currentSettings
-            if (startSettings.countdownSeconds > 0) {
+            if (!skipCountdown && startSettings.countdownSeconds > 0) {
                 for (sec in startSettings.countdownSeconds downTo 1) {
                     MacroEngineController.updateStatus {
                         it.copy(
@@ -399,7 +724,6 @@ class MacroAccessibilityService : AccessibilityService() {
                 val live = MacroEngineController.currentSettings
                 if (!live.infiniteLoop && currentLoop > live.loopCount.coerceAtLeast(1)) break
 
-                // Check safety runtime limit
                 if (live.maxRuntimeMinutes > 0) {
                     val maxMs = live.maxRuntimeMinutes * 60_000L
                     if (SystemClock.uptimeMillis() - startUptime >= maxMs) {
@@ -409,6 +733,14 @@ class MacroAccessibilityService : AccessibilityService() {
                 }
 
                 for ((index, step) in steps.withIndex()) {
+                    pausedLoop = currentLoop
+                    pausedStepIndex = index
+
+                    // Hold loop while paused
+                    while (isPaused) {
+                        delay(120L)
+                    }
+
                     val s = MacroEngineController.currentSettings
                     if (s.maxRuntimeMinutes > 0) {
                         val maxMs = s.maxRuntimeMinutes * 60_000L
@@ -423,6 +755,10 @@ class MacroAccessibilityService : AccessibilityService() {
                     val jitteredDelay = applyDelayJitter(baseDelay, s.randomDelayPercent)
                     val waitMs = (jitteredDelay / speed).toLong().coerceAtLeast(0L)
                     if (waitMs > 0L) delay(waitMs)
+
+                    while (isPaused) {
+                        delay(120L)
+                    }
 
                     MacroEngineController.updateStatus {
                         it.copy(
@@ -496,6 +832,8 @@ class MacroAccessibilityService : AccessibilityService() {
             }
 
             timerJob?.cancel()
+            if (hadPins) setTargetPinsVisible(true)
+            isPaused = false
             vibratePulse(45L)
             MacroEngineController.updateStatus {
                 it.copy(
@@ -540,7 +878,10 @@ class MacroAccessibilityService : AccessibilityService() {
             stopRecording()
             return
         }
+        isPaused = false
+        pausedSteps = emptyList()
         stopPlaybackOnly()
+        setTargetPinsVisible(true)
         removeCaptureLayer()
         removeTouchMarker()
         MacroEngineController.updateStatus {
@@ -566,8 +907,10 @@ class MacroAccessibilityService : AccessibilityService() {
         timerJob?.cancel()
         timerJob = serviceScope.launch {
             while (true) {
-                val elapsed = (SystemClock.uptimeMillis() - originUptimeMs).coerceAtLeast(0L)
-                MacroEngineController.updateStatus { it.copy(elapsedMs = elapsed) }
+                if (!isPaused) {
+                    val elapsed = (SystemClock.uptimeMillis() - originUptimeMs).coerceAtLeast(0L)
+                    MacroEngineController.updateStatus { it.copy(elapsedMs = elapsed) }
+                }
                 delay(150L)
             }
         }

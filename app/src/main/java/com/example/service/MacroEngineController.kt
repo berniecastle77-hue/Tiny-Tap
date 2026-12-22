@@ -34,6 +34,9 @@ object MacroEngineController {
     private val _activeSteps = MutableStateFlow<List<MacroStep>>(emptyList())
     val activeSteps: StateFlow<List<MacroStep>> = _activeSteps.asStateFlow()
 
+    private val _recentPackages = MutableStateFlow<List<String>>(emptyList())
+    val recentPackages: StateFlow<List<String>> = _recentPackages.asStateFlow()
+
     private val _recordedFinished = MutableSharedFlow<List<MacroStep>>(extraBufferCapacity = 4)
     val recordedFinished: SharedFlow<List<MacroStep>> = _recordedFinished.asSharedFlow()
 
@@ -42,6 +45,10 @@ object MacroEngineController {
 
     @Volatile
     var currentSettings: PlaybackSettings = PlaybackSettings()
+        private set
+
+    @Volatile
+    var activeAllowedPackage: String = ""
         private set
 
     fun attachService(service: MacroAccessibilityService) {
@@ -60,6 +67,7 @@ object MacroEngineController {
             it.copy(
                 isServiceConnected = false,
                 isOverlayVisible = false,
+                targetPinCount = 0,
                 mode = EngineMode.IDLE,
                 currentStepIndex = -1,
                 countdownRemaining = 0,
@@ -86,11 +94,22 @@ object MacroEngineController {
         serviceRef?.get()?.applyOverlaySettings(settings)
     }
 
+    fun recordObservedPackage(pkg: String) {
+        if (pkg.isBlank()) return
+        _status.update { it.copy(currentForegroundPackage = pkg) }
+        _recentPackages.update { list ->
+            val filtered = list.filterNot { it == pkg }
+            (listOf(pkg) + filtered).take(8)
+        }
+    }
+
     fun loadMacro(macro: Macro) {
         _activeSteps.value = macro.steps.sortedBy { it.orderIndex }
+        activeAllowedPackage = macro.allowedPackage.trim()
         _status.update {
             it.copy(
                 activeMacroName = macro.name,
+                allowedPackage = activeAllowedPackage,
                 totalSteps = macro.steps.size,
                 recordedStepCount = macro.steps.size,
             )
@@ -98,11 +117,17 @@ object MacroEngineController {
         serviceRef?.get()?.refreshOverlayUi()
     }
 
-    fun updateActiveSteps(steps: List<MacroStep>, macroName: String = _status.value.activeMacroName) {
+    fun updateActiveSteps(
+        steps: List<MacroStep>,
+        macroName: String = _status.value.activeMacroName,
+        allowedPkg: String = activeAllowedPackage,
+    ) {
         _activeSteps.value = steps
+        activeAllowedPackage = allowedPkg.trim()
         _status.update {
             it.copy(
                 activeMacroName = macroName,
+                allowedPackage = activeAllowedPackage,
                 totalSteps = steps.size,
                 recordedStepCount = steps.size,
             )
@@ -143,10 +168,31 @@ object MacroEngineController {
 
     fun startSystemPlayback(): Boolean {
         val service = serviceRef?.get() ?: return false
-        val steps = _activeSteps.value
-        if (steps.isEmpty()) return false
-        service.startPlayback(steps, currentSettings)
+        service.playOrResume()
         return true
+    }
+
+    fun pauseOrResumePlayback() {
+        serviceRef?.get()?.togglePauseResume()
+    }
+
+    fun startScheduledPlayback(delaySeconds: Long, label: String): Boolean {
+        val service = serviceRef?.get() ?: return false
+        return service.startScheduledPlayback(delaySeconds, label)
+    }
+
+    fun addFloatingTarget(): Boolean {
+        val service = serviceRef?.get() ?: return false
+        service.addTargetPin()
+        return true
+    }
+
+    fun removeLastFloatingTarget() {
+        serviceRef?.get()?.removeLastTargetPin()
+    }
+
+    fun clearFloatingTargets() {
+        serviceRef?.get()?.clearTargetPins()
     }
 
     fun stopAll() {

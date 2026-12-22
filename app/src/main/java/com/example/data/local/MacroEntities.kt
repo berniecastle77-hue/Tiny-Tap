@@ -12,6 +12,8 @@ data class MacroEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
     val name: String,
     val description: String = "",
+    val category: String = "General",
+    val allowedPackage: String = "",
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     val loopCount: Int = 1,
