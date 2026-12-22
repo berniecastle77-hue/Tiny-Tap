@@ -1,0 +1,37 @@
+name: Compilar APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Descomprimir el zip (si hace falta)
+        run: |
+          if [ -z "$(find . -name settings.gradle.kts)" ]; then
+            unzip -o "$(ls *.zip | tail -1)"
+          fi
+          echo "DIR=$(dirname "$(find . -name settings.gradle.kts | head -1)")" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Crear la clave de firma debug
+        run: echo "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" | base64 -d > "$DIR/debug.keystore"
+
+      - name: Compilar
+        run: |
+          cd "$DIR"
+          bash ./gradlew :app:assembleDebug --stacktrace
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: TinyTap-apk
+          path: ${{ env.DIR }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
